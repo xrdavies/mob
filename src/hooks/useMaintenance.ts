@@ -26,6 +26,8 @@ export function useMaintenance(machine: Machine) {
 
   const refresh = () => {
     for (const key of ["config", "health", "settings", "queue"]) void qc.invalidateQueries({ queryKey: [key, base] });
+    // This computer's Service tab shows the version from local-status.
+    void qc.invalidateQueries({ queryKey: ["local-status"] });
   };
 
   /** Saves editable keys; true when saved. Errors per key come back as one line. */

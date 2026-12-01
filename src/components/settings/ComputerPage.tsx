@@ -398,7 +398,10 @@ function ServiceTab({ machine, status }: { machine: Machine; status: LocalStatus
     }
     setLegacyLatest(null);
   });
-  const latest = m.supported ? release.data : legacyLatest ? { latest: legacyLatest, newer: newerVersion(legacyLatest, health?.version), canUpgrade: managed, reason: managed ? "" : `Update it the way it was installed (${status.binary})` } : undefined;
+  const checked = m.supported ? release.data : legacyLatest ? { latest: legacyLatest, newer: newerVersion(legacyLatest, health?.version), canUpgrade: managed, reason: managed ? "" : `Update it the way it was installed (${status.binary})` } : undefined;
+  // Compared with the running version, so an update (or a restart onto a new binary) clears it
+  // without checking again.
+  const latest = checked && { ...checked, newer: newerVersion(checked.latest, health?.version) };
   const upgrading = m.op?.action === "upgrade" ? m.op : null;
 
   return (
