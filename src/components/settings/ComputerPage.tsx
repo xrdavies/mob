@@ -5,7 +5,7 @@ import {
   Check, CheckCircle2, ChevronRight, CircleHelp, Copy, FolderOpen, Laptop, Monitor, Pencil, Play, RefreshCw, RotateCw, ScrollText, Smartphone, Square,
   Trash2, TriangleAlert, XCircle,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { fetchHealth, fetchQueue, fetchRelease, supports } from "@/api/client";
 import type { Check as HealthCheck, Health } from "@/api/types";
@@ -20,6 +20,7 @@ import { Switch } from "@/components/ui/switch";
 import { useHealth, useQueue } from "@/hooks/useMachine";
 import { opText, useMaintenance } from "@/hooks/useMaintenance";
 import { UnauthorizedError } from "@/lib/auth";
+import { macPermissions, MAC_PERMISSIONS, permissionSummary, problems, transport, type FixPlace } from "@/lib/checks";
 import { addressKind, addressLabel, currentAddress, hostOf, isLocal } from "@/lib/machines";
 import { QUALITIES } from "@/lib/stream";
 import { cn, newerVersion } from "@/lib/utils";
@@ -42,6 +43,9 @@ const CHECK_LABELS: Record<string, string> = {
   actuation: "Desktop actuation",
   accessibility: "Accessibility permission",
   screenRecording: "Screen Recording permission",
+  localNetwork: "Local Network permission",
+  files: "Folders permission",
+  display: "Display",
 };
 const order = (key: string) => {
   const i = Object.keys(CHECK_LABELS).indexOf(key);
@@ -171,6 +175,7 @@ function GeneralTab({ machine, status, go }: { machine: Machine; status?: LocalS
           </>
           : summary("Connection", `${machine.addresses.length} address${machine.addresses.length > 1 ? "es" : ""} · ${addressLabel(machine, currentAddress(machine)!)}`, "connection")}
       </Group>
+      <PermissionsSection machine={machine} local={local} running={!!status?.running} />
       {m.error && <p className="text-xs text-danger">{m.error}</p>}
       <RestartBar m={m} name={machine.name} />
       {/* This computer is always listed (docs/desktop-redesign D8): its Service tab stops or uninstalls mobd. */}
@@ -265,6 +270,27 @@ function DevicesTab({ machine }: { machine: Machine }) {
   const { data, error } = useQuery({ queryKey: ["local-clients"], queryFn: () => localControl<{ clients: Client[] }>("GET", "/clients") });
   const refresh = useMemo(() => () => void qc.invalidateQueries({ queryKey: ["local-clients"] }), [qc]);
   const clients = (data?.clients ?? []).filter((c) => !c.revokedAt);
+  return (
+    <div className="grid content-start gap-5">
+      <Group title="Paired devices">
+        {error && <Row label="Could not read the list" detail={errorText(error)} />}
+        {clients.map((c) => (
+          <Row key={c.id} label={c.name} detail={c.id === own ? "This app" : c.lastSeenAt ? `Last seen ${new Date(c.lastSeenAt).toLocaleDateString()}` : "Never connected"}>
+            {c.id !== own && (
+              <ConfirmButton variant="ghost" danger label="Remove" confirm="Remove access" onConfirm={() => {
+                localControl("POST", `/clients/${encodeURIComponent(c.id)}/revoke`).then(refresh, (err) => log(`revoke failed: ${errorText(err)}`, "error"));
+              }} />
+            )}
+          </Row>
+        ))}
+        <PairDevice onPaired={refresh} />
+      </Group>
+    </div>
+  );
+}
+/** This Mac's permissions, from mobd's control socket: each can be asked for from here. */
+function LocalPermissions({ machine }: { machine: Machine }) {
+  const qc = useQueryClient();
   const perms = useQuery({ queryKey: ["local-permissions"], queryFn: () => localControl<{ permissions: Grant[] }>("GET", "/permissions"), refetchInterval: 5000 });
   const [restarting, setRestarting] = useState(false);
   const ask = async (g: Grant) => {
@@ -309,48 +335,76 @@ function DevicesTab({ machine }: { machine: Machine }) {
   const restartDetail = (g: Grant) => restarting ? "Restarting mobd…"
     : askedGrants.has(g.name) && tasks > 0 ? `Allowed · mobd restarts to use it when ${tasks} task${tasks > 1 ? "s" : ""} finish${tasks > 1 ? "" : "es"}`
       : "Allowed · applies after mobd restarts";
+  const grants = perms.data?.permissions ?? [];
+  if (!grants.length) return null;
+  const attention = grants.some((g) => g.state === "missing" || g.state === "restart");
   return (
-    <div className="grid content-start gap-5">
-      <Group title="Paired devices">
-        {error && <Row label="Could not read the list" detail={errorText(error)} />}
-        {clients.map((c) => (
-          <Row key={c.id} label={c.name} detail={c.id === own ? "This app" : c.lastSeenAt ? `Last seen ${new Date(c.lastSeenAt).toLocaleDateString()}` : "Never connected"}>
-            {c.id !== own && (
-              <ConfirmButton variant="ghost" danger label="Remove" confirm="Remove access" onConfirm={() => {
-                localControl("POST", `/clients/${encodeURIComponent(c.id)}/revoke`).then(refresh, (err) => log(`revoke failed: ${errorText(err)}`, "error"));
-              }} />
-            )}
-          </Row>
-        ))}
-        <PairDevice onPaired={refresh} />
-      </Group>
-      {!!perms.data?.permissions.length && (
-        <Group title="macOS permissions">
-          {perms.data.permissions.map((g) => (
-            <Row key={g.name} label={<span className="flex items-center gap-2"><Dot tone={g.state === "granted" ? "ok" : g.state === "restart" ? "warn" : "bad"} />{g.label}</span>}
-              detail={g.state === "missing" ? (
-                // macOS lists mobd here only the first time it asks; after that it can be added by hand.
-                askedGrants.has(g.name) && PANE_GRANTS.has(g.name) ? <>
-                  {g.detail}. Not in the list? Click + in System Settings and choose mobd, then switch it on.{" "}
-                  <button type="button" className="text-accent hover:underline"
-                    onClick={() => void invoke("local_reveal_mobd").catch((err) => log(`showing mobd failed: ${errorText(err)}`, "error"))}>
-                    Show mobd in Finder
-                  </button>
-                </> : g.detail
-              ) : g.state === "restart" ? restartDetail(g) : undefined}>
-              {g.state === "missing" && <Button size="sm" variant="secondary" onClick={() => void ask(g)}>Allow…</Button>}
-              {g.state === "restart" && (
-                <ConfirmButton label={<>{restarting && <Spinner />} Restart now</>} disabled={restarting}
-                  confirm={tasks > 0 ? `Stops ${tasks} task${tasks > 1 ? "s" : ""} — restart?` : undefined}
-                  onConfirm={() => { askedGrants.delete(g.name); restart(g.label); }} />
-              )}
-            </Row>
-          ))}
-        </Group>
-      )}
-    </div>
+    <PermissionsGroup summary={permissionSummary(grants.map((g) => ({ state: g.state === "granted" ? "ok" : "missing" })))} attention={attention}>
+      {grants.map((g) => (
+        <Row key={g.name} label={<PermissionLabel tone={g.state === "granted" ? "ok" : g.state === "restart" ? "warn" : g.state === "missing" ? "bad" : "off"} label={g.label} required={g.required} />}
+          detail={g.state === "missing" ? (
+            // macOS lists mobd here only the first time it asks; after that it can be added by hand.
+            askedGrants.has(g.name) && PANE_GRANTS.has(g.name) ? <>
+              {g.detail}. Not in the list? Click + in System Settings and choose mobd, then switch it on.{" "}
+              <button type="button" className="text-accent hover:underline"
+                onClick={() => void invoke("local_reveal_mobd").catch((err) => log(`showing mobd failed: ${errorText(err)}`, "error"))}>
+                Show mobd in Finder
+              </button>
+            </> : g.detail
+          ) : g.state === "restart" ? restartDetail(g) : uses[g.name] ?? g.detail}>
+          {g.state === "missing" && <Button size="sm" variant="secondary" onClick={() => void ask(g)}>Allow…</Button>}
+          {g.state === "restart" && (
+            <ConfirmButton label={<>{restarting && <Spinner />} Restart now</>} disabled={restarting}
+              confirm={tasks > 0 ? `Stops ${tasks} task${tasks > 1 ? "s" : ""} — restart?` : undefined}
+              onConfirm={() => { askedGrants.delete(g.name); restart(g.label); }} />
+          )}
+        </Row>
+      ))}
+    </PermissionsGroup>
   );
 }
+
+const uses: Record<string, string> = Object.fromEntries(MAC_PERMISSIONS.map((p) => [p.key, p.use]));
+
+function PermissionLabel({ tone, label, required }: { tone: "ok" | "warn" | "bad" | "off"; label: string; required: boolean }) {
+  return (
+    <span className="flex items-center gap-2"><Dot tone={tone} />{label}{required && <span className="text-[11px] text-muted-foreground">Required</span>}</span>
+  );
+}
+
+/** macOS permissions on a computer's General page: one line while all are allowed, the list otherwise. */
+function PermissionsGroup({ summary, attention, footer, children }: { summary: string; attention: boolean; footer?: ReactNode; children: ReactNode }) {
+  const [open, setOpen] = useState<boolean | null>(null);
+  const shown = open ?? attention;
+  return (
+    <Group title="macOS permissions" footer={shown ? footer : undefined}>
+      <Row label={<span className="flex items-center gap-2"><Dot tone={attention ? "warn" : "ok"} />{summary[0].toUpperCase() + summary.slice(1)}</span>}>
+        <IconButton label={shown ? "Hide permissions" : "Show permissions"} onClick={() => setOpen(!shown)}>
+          <ChevronRight className={cn("transition-transform", shown && "rotate-90")} />
+        </IconButton>
+      </Row>
+      {shown && children}
+    </Group>
+  );
+}
+
+/** This computer: asked for from here. Another Mac: read from its /health; only someone at that Mac can allow them. */
+function PermissionsSection({ machine, local, running }: { machine: Machine; local: boolean; running: boolean }) {
+  const { data: health } = useHealth(machine);
+  if (local) return running ? <LocalPermissions machine={machine} /> : null;
+  const rows = macPermissions(health?.checks);
+  if (!rows.length) return null;
+  return (
+    <PermissionsGroup summary={permissionSummary(rows)} attention={rows.some((r) => r.state === "missing")}
+      footer={<>macOS takes these only from someone at {machine.name}: run <code>mobd permissions</code> there.</>}>
+      {rows.map((r) => (
+        <Row key={r.key} label={<PermissionLabel tone={r.state === "ok" ? "ok" : r.state === "missing" ? "bad" : "off"} label={r.label} required={r.required} />}
+          detail={r.state === "missing" ? r.detail ?? r.use : r.state === "unknown" ? "Not known yet" : r.use} />
+      ))}
+    </PermissionsGroup>
+  );
+}
+
 
 function ServiceTab({ machine, status }: { machine: Machine; status: LocalStatus }) {
   const qc = useQueryClient();
@@ -499,16 +553,42 @@ function ServiceTab({ machine, status }: { machine: Machine; status: LocalStatus
   );
 }
 
-function ConnectionTab({ machine }: { machine: Machine }) {
+const FIX: Record<FixPlace, { tab: ComputerTab; text: string } | undefined> = {
+  permissions: { tab: "general", text: "See permissions" },
+  agents: { tab: "agents", text: "See agents" },
+  computer: undefined,
+};
+
+/** After a test that connected: one line when the computer is ready, else only what fails and where to fix it. */
+function TestProblems({ health, go }: { health: Health; go: (t: ComputerTab) => void }) {
+  const list = problems(health);
+  if (!list.length) return <Row label="On the computer" detail="Everything checks out" />;
+  return (
+    <ul className="grid gap-1.5 px-3 py-2.5">
+      {list.map((p) => (
+        <li key={p.key} className="flex gap-2 text-xs">
+          <TriangleAlert className="size-4 shrink-0 text-warning" />
+          <p className="min-w-0 break-words">
+            <span className="font-medium">{p.label}</span>{p.detail ? `: ${p.detail}` : ""}
+            {FIX[p.place] && <> · <button type="button" className="text-accent hover:underline" onClick={() => go(FIX[p.place]!.tab)}>{FIX[p.place]!.text}</button></>}
+          </p>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function ConnectionTab({ machine, go }: { machine: Machine; go: (t: ComputerTab) => void }) {
   const { selectRoute, removeAddress, openAdd, setLiveQuality, activeMachineId, selectMachine, set } = useApp();
   const saveMachine = useApp((s) => s.saveMachine);
   const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null);
-  const [test, setTest] = useState<{ state: "idle" | "testing" | "ok" | "error"; health?: Health; error?: string; at?: Date }>({ state: "idle" });
+  const [test, setTest] = useState<{ state: "idle" | "testing" | "ok" | "error"; health?: Health; error?: string; at?: Date; ms?: number }>({ state: "idle" });
   const runTest = async () => {
     setTest({ state: "testing" });
+    const t0 = performance.now();
     try {
       const health = await fetchHealth(baseUrl(machine));
-      setTest({ state: health.ok ? "ok" : "error", health, at: new Date() });
+      setTest({ state: "ok", health, at: new Date(), ms: Math.round(performance.now() - t0) });
     } catch (err) {
       setTest({ state: "error", at: new Date(), error: err instanceof UnauthorizedError ? err.message : `${errorText(err)}: check the network or VPN and that mobd is running` });
     }
@@ -545,12 +625,12 @@ function ConnectionTab({ machine }: { machine: Machine }) {
       </Group>
       <Group title="Test connection">
         <Row label={test.state === "ok" ? "Connected" : test.state === "error" ? "Failed" : "Last test"}
-          detail={test.at ? `${test.at.toLocaleTimeString()}${test.health ? ` · mobd API v${test.health.apiVersion}` : ""}${test.error ? ` · ${test.error}` : ""}` : "Not tested yet"}>
+          detail={test.at ? [test.at.toLocaleTimeString(), test.ms !== undefined && `${test.ms} ms`, test.health && transport(baseUrl(machine)), test.health && `mobd API v${test.health.apiVersion}`, test.error].filter(Boolean).join(" · ") : "Not tested yet"}>
           <Button size="sm" variant="secondary" disabled={needsPairing(machine) || test.state === "testing"} onClick={() => void runTest()}>
             {test.state === "testing" && <Spinner />} Test
           </Button>
         </Row>
-        {test.health?.checks && <div className="px-3 py-2.5"><ChecksList checks={test.health.checks} /></div>}
+        {test.health && <TestProblems health={test.health} go={go} />}
       </Group>
       <Group title="Screen">
         <Row label="Quality" detail={QUALITIES.find((q) => q.value === (machine.liveQuality ?? "auto"))?.hint}>
@@ -608,7 +688,7 @@ export function ComputerPage({ machine }: { machine: Machine }) {
       {tab === "agents" && <AgentsTab key={machine.id} machine={machine} />}
       {tab === "service" && status && <ServiceTab machine={machine} status={status} />}
       {tab === "devices" && <DevicesTab machine={machine} />}
-      {tab === "connection" && <ConnectionTab machine={machine} />}
+      {tab === "connection" && <ConnectionTab machine={machine} go={go} />}
     </Page>
   );
 }
