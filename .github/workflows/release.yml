@@ -41,7 +41,7 @@ jobs:
           echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "version=${RELEASE_TAG#v}" >> "$GITHUB_OUTPUT"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
-  app:
+  macos:
     needs: prepare
     runs-on: macos-15
     environment: release
@@ -96,7 +96,7 @@ jobs:
           cp "$bundle/macos/Mob.app.tar.gz.sig" "release-assets/mob_${RELEASE_VERSION}_darwin_arm64.app.tar.gz.sig"
       - uses: actions/upload-artifact@v7
         with:
-          name: app-release
+          name: app-release-macos
           path: release-assets/*
           if-no-files-found: error
       - name: Remove signing keychain
@@ -194,7 +194,7 @@ jobs:
           path: release-assets/*
           if-no-files-found: error
   release:
-    needs: [prepare, app, windows, linux]
+    needs: [prepare, macos, windows, linux]
     # Skipped windows/linux jobs must not skip the release.
     if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-24.04
