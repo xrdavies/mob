@@ -17,6 +17,19 @@ struct Job {
     cancel: Cancel,
 }
 
+/// Cancels every transfer still in flight when the export ends, however it ends. A transfer
+/// that waits on the device (adb always keeps a read pending) would otherwise block its worker
+/// forever, keeping the device open and its interfaces claimed, so sharing it again fails.
+struct CancelPending(Pending);
+
+impl Drop for CancelPending {
+    fn drop(&mut self) {
+        for (_, c) in self.0.lock().unwrap().drain() {
+            c.set();
+        }
+    }
+}
+
 /// Why an export ended.
 #[derive(Debug, PartialEq)]
 pub enum End {
@@ -35,6 +48,7 @@ pub async fn export(
     outgoing: mpsc::Sender<Vec<u8>>,
 ) -> End {
     let pending: Pending = Arc::default();
+    let _cancel = CancelPending(pending.clone());
     let mut workers: HashMap<u8, std_mpsc::Sender<Job>> = HashMap::new();
     let (gone_tx, mut gone) = mpsc::channel::<()>(1);
     let mut buf: Vec<u8> = Vec::new();
@@ -173,6 +187,28 @@ mod tests {
             .await
             .expect("reply")
             .expect("open")
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ending_cancels_pending_transfers_and_releases_the_device() {
+        let backend: Arc<dyn Backend> = Arc::new(Loopback::new("1-1"));
+        let (tx, in_rx) = mpsc::channel(64);
+        let (out_tx, mut rx) = mpsc::channel(64);
+        let h = tokio::spawn(export(backend.clone(), "1-1".into(), in_rx, out_tx));
+        tx.send(import("1-1")).await.unwrap();
+        next(&mut rx).await;
+        tx.send(submit(10, 1, 1, [0; 8], &[], 512)).await.unwrap(); // waits: nothing to read
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        drop(tx);
+        assert_eq!(h.await.unwrap(), End::Closed);
+        // Only this test holds the device once the endpoint worker has stopped.
+        for _ in 0..100 {
+            if Arc::strong_count(&backend) == 1 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("the device is still held by {} references", Arc::strong_count(&backend) - 1);
     }
 
     fn start() -> (
