@@ -175,9 +175,11 @@ function GeneralTab({ machine, status, go }: { machine: Machine; status?: LocalS
           </>
           : summary("Connection", `${machine.addresses.length} address${machine.addresses.length > 1 ? "es" : ""} · ${addressLabel(machine, currentAddress(machine)!)}`, "connection")}
       </Group>
+      {!local && !needsPairing(machine) && <RemoteVersion machine={machine} m={m} />}
       <PermissionsSection machine={machine} local={local} running={!!status?.running} />
       {m.error && <p className="text-xs text-danger">{m.error}</p>}
-      <RestartBar m={m} name={machine.name} />
+      {/* Another computer's update and restart show their progress in its mobd group. */}
+      {(local || m.config?.pendingRestart) && <RestartBar m={m} name={machine.name} />}
       {/* This computer is always listed (docs/desktop-redesign D8): its Service tab stops or uninstalls mobd. */}
       {!local && (
         <Group>
@@ -288,6 +290,66 @@ function DevicesTab({ machine }: { machine: Machine }) {
     </div>
   );
 }
+/**
+ * mobd on another computer: its version, Update and Restart through the maintenance API (mobd
+ * docs/remote-maintenance.md), as Mob Mobile does. This computer has them under Service.
+ */
+function RemoteVersion({ machine, m }: { machine: Machine; m: ReturnType<typeof useMaintenance> }) {
+  const base = baseUrl(machine);
+  const release = useQuery({ queryKey: ["release", base], queryFn: () => fetchRelease(base), enabled: m.supported, retry: false, staleTime: 10 * 60_000 });
+  const [confirm, setConfirm] = useState<"upgrade" | "restart" | null>(null);
+  if (!m.supported) {
+    return <Group title="mobd"><Row label="Version" detail={`Update mobd on ${machine.name} to update and restart it from here.`} /></Group>;
+  }
+  const r = release.data;
+  const op = m.op?.state === "running" || m.op?.action === "upgrade" ? m.op : null;
+  const tasks = m.tasks ? ` · ${m.tasks} task${m.tasks > 1 ? "s" : ""} running` : "";
+  const detail = op ? opText(op)
+    : release.isError ? `Couldn't check for updates: ${errorText(release.error)}`
+      : !r ? "Checking for updates…"
+        : !r.newer ? "Up to date"
+          : !r.canUpgrade ? `${r.latest} available · ${r.reason}`
+            : `${r.latest} available${tasks}`;
+  const canRestart = m.config?.canRestart !== false;
+  return (
+    <Group title="mobd" footer={m.tasks > 0 && (r?.newer || canRestart) ? "Updating or restarting waits until no task runs or waits." : undefined}>
+      <Row label={`Version${r ? ` ${r.current}` : ""}`} detail={detail}>
+        {r?.newer && r.canUpgrade ? (
+          <Button size="sm" disabled={m.busy || m.tasks > 0} onClick={() => setConfirm("upgrade")}>
+            {m.busy && op?.action === "upgrade" && <Spinner className="border-accent-foreground border-t-transparent" />} Update
+          </Button>
+        ) : (
+          <IconButton label="Check for updates" disabled={release.isFetching || m.busy} onClick={() => void release.refetch()}>
+            {release.isFetching ? <Spinner /> : <RefreshCw />}
+          </IconButton>
+        )}
+      </Row>
+      {canRestart && (
+        <Row label="Restart mobd" detail={m.op?.action === "restart" ? opText(m.op) : "Reloads its configuration; running turns must finish first"}>
+          <IconButton label="Restart mobd" disabled={m.busy || m.tasks > 0} onClick={() => setConfirm("restart")}><RotateCw /></IconButton>
+        </Row>
+      )}
+      <Dialog open={!!confirm} onOpenChange={(o) => !o && setConfirm(null)}>
+        <DialogContent className="w-[420px] p-5" showClose={false}>
+          <DialogTitle>{confirm === "upgrade" ? `Update mobd on ${machine.name} to ${r?.latest}?` : `Restart mobd on ${machine.name}?`}</DialogTitle>
+          <DialogDescription className="mt-1.5">
+            {confirm === "upgrade" ? "It downloads and checks the new version, then restarts on it; if it does not start, the previous version runs again. " : ""}
+            {machine.name} is unreachable for a few seconds. Settings, pairings and conversations are kept.
+          </DialogDescription>
+          <div className="mt-5 flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setConfirm(null)}>Cancel</Button>
+            <Button onClick={() => {
+              const action = confirm!;
+              setConfirm(null);
+              void m.run(action, action === "upgrade" ? r?.latest : undefined);
+            }}>{confirm === "upgrade" ? "Update" : "Restart"}</Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </Group>
+  );
+}
+
 /** This Mac's permissions, from mobd's control socket: each can be asked for from here. */
 function LocalPermissions({ machine }: { machine: Machine }) {
   const qc = useQueryClient();
