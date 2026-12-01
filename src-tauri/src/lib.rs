@@ -15,6 +15,7 @@ pub fn run() {
             secret_delete,
             secret_storage_info,
             clipboard_read_text,
+            open_url,
             transfers::transfer_stage,
             transfers::transfer_read,
             transfers::transfer_size,
@@ -123,6 +124,39 @@ fn clipboard_read_text() -> Result<String, String> {
     arboard::Clipboard::new()
         .and_then(|mut c| c.get_text())
         .map_err(|e| format!("Could not read the clipboard: {e}"))
+}
+
+/// Opens a web address in the default browser: the webview ignores links that leave the app.
+#[tauri::command]
+fn open_url(url: String) -> Result<(), String> {
+    if !web_url(&url) {
+        return Err("only http and https addresses open in the browser".into());
+    }
+    #[cfg(target_os = "macos")]
+    let result = std::process::Command::new("/usr/bin/open").arg(&url).spawn();
+    #[cfg(target_os = "windows")]
+    let result = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", &url]).spawn();
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let result = std::process::Command::new("xdg-open").arg(&url).spawn();
+    result.map(|_| ()).map_err(|e| format!("Could not open the browser: {e}"))
+}
+
+/// http(s) only, so a link cannot run a program or open a local file.
+fn web_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    (lower.starts_with("https://") || lower.starts_with("http://")) && !url.chars().any(|c| c.is_control() || c == ' ')
+}
+
+#[cfg(test)]
+mod open_url_tests {
+    #[test]
+    fn only_web_addresses() {
+        assert!(super::web_url("https://mymob.dev/faq/#proxy"));
+        assert!(super::web_url("http://office.ts.net:8080/"));
+        for bad in ["file:///etc/passwd", "javascript:alert(1)", "/Applications/Calculator.app", "-a Terminal", "https://x\nopen"] {
+            assert!(!super::web_url(bad), "{bad}");
+        }
+    }
 }
 
 #[cfg(test)]
