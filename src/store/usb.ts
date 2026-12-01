@@ -6,7 +6,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
 import { authFetch } from "@/lib/auth";
-import { usbError, type LocalDevice, type UsbSession, type UsbState } from "@/lib/usb";
+import { active, usbError, type LocalDevice, type UsbSession, type UsbState } from "@/lib/usb";
 import { log } from "@/store/log";
 
 export interface Share {
@@ -56,14 +56,20 @@ export const useUsb = create<UsbStore>()((set, get) => {
       });
       if (!res.ok) throw new Error((await usbError(res)).message);
       const session = await res.json() as UsbSession;
-      set((s) => ({ shares: { ...s.shares, [session.id]: { sessionId: session.id, machineId, base, busId: device.busId, name: device.name, state: session.state } } }));
+      // A new try replaces this device's ended shares with that computer (failed, unplugged).
+      set((s) => ({
+        shares: {
+          ...Object.fromEntries(Object.entries(s.shares).filter(([, x]) => x.machineId !== machineId || x.busId !== device.busId || active(x.state))),
+          [session.id]: { sessionId: session.id, machineId, base, busId: device.busId, name: device.name, state: session.state },
+        },
+      }));
       try {
         await invoke("usb_share", { addressId, baseUrl: base, sessionId: session.id, busId: device.busId });
       } catch (err) {
-        // Opening the device or the tunnel failed here: end the session mobd made for it.
+        // Opening the device or the tunnel failed here: end the session mobd made for it. Its row
+        // shows why, so this does not throw.
         update(session.id, { state: "failed", reason: String(err) });
         void authFetch(base, `${base}/usb/sessions/${session.id}`, { method: "DELETE" }).catch(() => {});
-        throw new Error(String(err));
       }
     },
 

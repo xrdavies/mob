@@ -156,7 +156,7 @@ export function UsbDialog({ machine, health, open, onOpenChange }: { machine: Ma
             {shares.length > 0 && (
               <section className="mt-4">
                 <p className="mb-1.5 text-xs font-medium text-muted-foreground">Shared now</p>
-                <div className="grid gap-1.5">{shares.map((s) => <ShareRow key={s.sessionId} share={s} />)}</div>
+                <div className="grid grid-cols-1 gap-1.5">{shares.map((s) => <ShareRow key={s.sessionId} share={s} />)}</div>
               </section>
             )}
 
@@ -225,14 +225,15 @@ function ShareRow({ share: s }: { share: Share }) {
   };
   const ended = !active(s.state);
   return (
-    <div className="rounded-lg border bg-panel px-3 py-2">
+    <div className="min-w-0 rounded-lg border bg-panel px-3 py-2">
       <div className="flex items-center gap-3">
         {s.state === "connecting" || s.state === "disconnecting" ? <Spinner className="size-3.5" /> : (
           <span className={cn("size-2 shrink-0 rounded-full", s.state === "connected" ? "bg-success" : s.state === "failed" ? "bg-danger" : "bg-muted-foreground/40")} />
         )}
         <div className="min-w-0 flex-1">
           <p className="truncate text-[13px] font-medium">{s.name}</p>
-          <p className={cn("truncate text-[11px]", s.state === "failed" ? "text-danger" : "text-muted-foreground")} title={s.reason}>
+          {/* A failure says what to do: wrap it rather than cut it off. */}
+          <p className={cn("text-[11px]", s.state === "failed" ? "break-words text-danger" : "truncate text-muted-foreground")} title={s.reason}>
             {stateLabel(s.state, s.localBusId)}{s.reason && s.reason !== "released" ? `: ${s.reason}` : ""}
           </p>
         </div>
