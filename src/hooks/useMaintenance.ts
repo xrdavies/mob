@@ -25,7 +25,7 @@ export function useMaintenance(machine: Machine) {
   const [error, setError] = useState("");
 
   const refresh = () => {
-    for (const key of ["config", "health", "settings", "queue"]) void qc.invalidateQueries({ queryKey: [key, base] });
+    for (const key of ["config", "health", "settings", "queue", "release"]) void qc.invalidateQueries({ queryKey: [key, base] });
     // This computer's Service tab shows the version from local-status.
     void qc.invalidateQueries({ queryKey: ["local-status"] });
   };
