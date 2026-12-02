@@ -1,4 +1,4 @@
-import { ArrowUp, AtSign, Brain, ChevronDown, Cpu, Paperclip, Square, X } from "lucide-react";
+import { ArrowUp, AtSign, Brain, ChevronDown, Cpu, Paperclip, Square, TriangleAlert, X } from "lucide-react";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { IconButton } from "@/components/ui/icon-button";
 import { MentionPicker } from "./MentionPicker";
@@ -87,6 +87,8 @@ export function Composer({ machineId, machineName, health }: { machineId: string
   const clearTurnPrefs = useApp((s) => s.clearTurnPrefs);
   const openSettings = useApp((s) => s.openSettings);
   const runners = (health?.runners ?? []).filter((r) => r.available);
+  // Connected, but nothing to ask: a new chat has no agent to run it.
+  const noAgent = !!health?.runners && runners.length === 0 && !chat.sessionId;
   // A conversation keeps its runner; a new chat uses the picked one if it is still available.
   const picked = chat.sessionId ? chat.session?.runner : runners.find((r) => r.name === machinePrefs.runner)?.name;
   const runnerKey = `${machineId}/${picked ?? health?.runner ?? ""}`;
@@ -176,7 +178,7 @@ export function Composer({ machineId, machineName, health }: { machineId: string
       if (await chat.steer(prompt) && useComposer.getState().text.trim() === prompt) setText("");
       return;
     }
-    if (!prompt || !chat.canSend || uploading) return;
+    if (!prompt || !chat.canSend || uploading || noAgent) return;
     const mentioned = chat.collab ? resolveMentions(prompt, chat.sessions, chat.sessionId) : { ids: [], archived: [] };
     if (mentioned.archived.length) {
       setMentionError(`${mentioned.archived.join(", ")} ${mentioned.archived.length > 1 ? "are" : "is"} archived. Unarchive it to ask it, or move its handle.`);
@@ -339,7 +341,7 @@ export function Composer({ machineId, machineName, health }: { machineId: string
             }}
             placeholder={canSteer ? "Add to what the agent is doing…" : busy ? "Draft the next message…" : chat.sessionId
               ? chat.collab ? `Reply${chat.session?.handle ? ` to @${chat.session.handle}` : ""}, or @mention another agent…` : "Reply…"
-              : `Ask ${runner?.label ?? "an agent"} on ${machineName}…`}
+              : noAgent ? `Install an agent on ${machineName} to start a chat` : `Ask ${runner?.label ?? "an agent"} on ${machineName}…`}
             aria-label="Task prompt"
             className="relative block max-h-60 min-h-[44px] w-full resize-none bg-transparent px-3.5 pb-1 pt-3 text-[14px] leading-relaxed outline-none placeholder:text-muted-foreground/70"
           />
@@ -356,6 +358,13 @@ export function Composer({ machineId, machineName, health }: { machineId: string
               e.target.value = "";
             }}
           />
+          {noAgent && (
+            <span className="flex h-7 items-center gap-1.5 px-2 text-xs text-muted-foreground">
+              <TriangleAlert className="size-3.5 text-warning" />
+              No agent installed on {machineName} ·
+              <button type="button" className="text-accent hover:underline" onClick={() => openSettings("computer", machineId, "")}>See agents</button>
+            </span>
+          )}
           {runners.length > 1 && !chat.sessionId && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -432,7 +441,7 @@ export function Composer({ machineId, machineName, health }: { machineId: string
               size="icon"
               className="size-8 rounded-full"
               aria-label="Send"
-              disabled={!text.trim() || !chat.canSend || uploading}
+              disabled={!text.trim() || !chat.canSend || uploading || noAgent}
               onClick={() => void send()}
             >
               {chat.submitting ? <Spinner className="border-accent-foreground border-t-transparent" /> : <ArrowUp className="size-4" strokeWidth={2.5} />}
