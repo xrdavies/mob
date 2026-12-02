@@ -20,7 +20,7 @@ import { Switch } from "@/components/ui/switch";
 import { useHealth, useQueue } from "@/hooks/useMachine";
 import { opText, useMaintenance } from "@/hooks/useMaintenance";
 import { UnauthorizedError } from "@/lib/auth";
-import { macPermissions, MAC_PERMISSIONS, permissionSummary, problems, transport, type FixPlace } from "@/lib/checks";
+import { failingChecks, macPermissions, MAC_PERMISSIONS, permissionSummary, problems, transport, type FixPlace } from "@/lib/checks";
 import { addressKind, addressLabel, currentAddress, hostOf, isLocal } from "@/lib/machines";
 import { QUALITIES } from "@/lib/stream";
 import { cn, newerVersion } from "@/lib/utils";
@@ -39,7 +39,6 @@ interface Grant { name: string; label: string; state: string; required: boolean;
 interface Client { id: string; name: string; createdAt: string; lastSeenAt?: string; revokedAt?: string }
 
 const CHECK_LABELS: Record<string, string> = {
-  codex: "Codex CLI",
   actuation: "Desktop actuation",
   accessibility: "Accessibility permission",
   screenRecording: "Screen Recording permission",
@@ -83,7 +82,7 @@ function computerState(machine: Machine, health: Health | undefined, error: bool
   if (needsPairing(machine)) return { tone: "warn", text: "Needs pairing" };
   if (error) return { tone: "off", text: "Offline" };
   if (!health) return { tone: "off", text: "Checking…" };
-  const failing = Object.values(health.checks ?? {}).filter((c) => !c.ok && !c.unknown).length;
+  const failing = failingChecks(health);
   return failing ? { tone: "warn", text: `${failing} issue${failing > 1 ? "s" : ""}` } : { tone: "ok", text: "Online" };
 }
 
@@ -617,7 +616,6 @@ function ServiceTab({ machine, status }: { machine: Machine; status: LocalStatus
 
 const FIX: Record<FixPlace, { tab: ComputerTab; text: string } | undefined> = {
   permissions: { tab: "general", text: "See permissions" },
-  agents: { tab: "agents", text: "See agents" },
   computer: undefined,
 };
 

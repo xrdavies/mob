@@ -1,4 +1,4 @@
-// A computer's readiness checks from /health: macOS permissions, agents and the rest, each with
+// A computer's readiness checks from /health: macOS permissions and the rest, each with
 // where it is fixed. Test connection reports only what fails; the permissions have their own
 // section on the computer's General page.
 import type { Check, Health } from "@/api/types";
@@ -44,7 +44,7 @@ export function permissionSummary(rows: { state: CheckState }[]): string {
   return ok === rows.length ? `all ${rows.length} allowed` : `${ok} of ${rows.length} allowed`;
 }
 
-export type FixPlace = "permissions" | "agents" | "computer";
+export type FixPlace = "permissions" | "computer";
 
 export interface Problem {
   key: string;
@@ -53,15 +53,25 @@ export interface Problem {
   place: FixPlace;
 }
 
+/**
+ * The computer's own checks: permissions, desktop actuation, display. Agents are left out; people
+ * use the ones they want, so a missing agent is no fault of the computer (the Agents page lists them).
+ */
+export function machineChecks(health?: Health): Record<string, Check> {
+  const agents = new Set(["codex", ...(health?.agents ?? []).map((a) => a.name)]);
+  return Object.fromEntries(Object.entries(health?.checks ?? {}).filter(([key]) => !agents.has(key)));
+}
+
+/** How many of the computer's own checks fail. */
+export const failingChecks = (health?: Health): number => Object.values(machineChecks(health)).filter((c) => checkState(c) === "missing").length;
+
 /** The checks that fail, with a readable label and where they are fixed. */
 export function problems(health?: Health): Problem[] {
-  const agents = new Map((health?.agents ?? []).map((a) => [a.name, a.label]));
   const perms = new Map(MAC_PERMISSIONS.map((p) => [p.key, p.label]));
-  return Object.entries(health?.checks ?? {})
+  return Object.entries(machineChecks(health))
     .filter(([, c]) => checkState(c) === "missing")
     .map(([key, c]) => {
       if (perms.has(key)) return { key, label: perms.get(key)!, detail: c.detail, place: "permissions" as const };
-      if (agents.has(key) || key === "codex") return { key, label: agents.get(key) ?? "Codex", detail: c.detail, place: "agents" as const };
       return { key, label: OTHER_LABELS[key] ?? key, detail: c.detail, place: "computer" as const };
     });
 }

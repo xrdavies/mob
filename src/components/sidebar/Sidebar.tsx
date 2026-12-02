@@ -27,6 +27,7 @@ import { isTauri } from "@/lib/tauri";
 import { cn, shortAgo } from "@/lib/utils";
 import { HandleDialog } from "./HandleDialog";
 import { fallbackAddress, RouteChip, RouteContextItems, useReachable } from "@/components/MachineRoute";
+import { failingChecks } from "@/lib/checks";
 import { addressLabel, currentAddress } from "@/lib/machines";
 import { baseUrl, needsPairing, useApp, type Machine } from "@/store/app";
 
@@ -229,7 +230,7 @@ function ComputerGroup({ machine, onHandleAction }: { machine: Machine; onHandle
   const offline = isError || reachable === false;
   // Offline computers stay listed, folded, until the user unfolds them.
   const isCollapsed = collapsed[machine.id] ?? offline;
-  const checksBad = health && Object.values(health.checks ?? {}).some((c) => !c.ok && !c.unknown);
+  const checksBad = health && failingChecks(health) > 0;
   const dot = unpaired ? "bg-warning" : offline ? "bg-muted-foreground/40" : !health ? "bg-muted-foreground/25" : checksBad ? "bg-warning" : "bg-success";
   const waiting = sessions.filter((s) => s.waiting).length;
   const ordered = [...sessions.filter((s) => s.pinned), ...sessions.filter((s) => !s.pinned)];

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isMac, macPermissions, permissionSummary, problems, transport } from "./checks.ts";
+import { isMac, machineChecks, macPermissions, permissionSummary, problems, transport } from "./checks.ts";
 
 const mac = {
   screenRecording: { ok: true },
@@ -23,11 +23,16 @@ test("permissions show for Macs only, in a fixed order", () => {
   assert.equal(permissionSummary(rows.map((r) => ({ ...r, state: "ok" }))), "all 4 allowed");
 });
 
+test("a missing agent is not a problem of the computer", () => {
+  const health = { checks: { ...mac, claude: { ok: false }, codex: { ok: false } }, agents: [{ name: "claude", label: "Claude Code" }] };
+  assert.deepEqual(Object.keys(machineChecks(health)), Object.keys(mac).filter((k) => k !== "claude" && k !== "codex"));
+  assert.equal(problems(health).some((p) => p.key === "claude" || p.key === "codex"), false);
+});
+
 test("problems list only failing checks, labelled, with where to fix them", () => {
   const got = problems({ checks: mac, agents: [{ name: "claude", label: "Claude Code" }] });
   assert.deepEqual(got.map((p) => [p.key, p.label, p.place]), [
     ["accessibility", "Accessibility", "permissions"],
-    ["claude", "Claude Code", "agents"],
     ["actuation", "Desktop actuation", "computer"],
   ]);
   assert.deepEqual(problems({ checks: linux }), []);

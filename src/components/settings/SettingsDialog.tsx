@@ -5,6 +5,7 @@ import { ComputerIcon } from "@/components/ComputerIcon";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { useHealth } from "@/hooks/useMachine";
 
+import { failingChecks } from "@/lib/checks";
 import { cn } from "@/lib/utils";
 import { needsPairing, useApp, type Machine, type SettingsTab } from "@/store/app";
 
@@ -17,7 +18,7 @@ const navItem = (on: boolean) => cn(
 
 function ComputerNav({ machine, on, onClick }: { machine: Machine; on: boolean; onClick: () => void }) {
   const { data: health, isError } = useHealth(machine);
-  const failing = Object.values(health?.checks ?? {}).some((c) => !c.ok && !c.unknown);
+  const failing = failingChecks(health) > 0;
   const tone = needsPairing(machine) ? "bg-warning" : isError ? "bg-muted-foreground/40" : !health ? "bg-muted-foreground/25" : failing ? "bg-warning" : "bg-success";
   return (
     <button type="button" className={navItem(on)} onClick={onClick}>

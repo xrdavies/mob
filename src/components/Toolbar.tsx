@@ -4,6 +4,7 @@ import { ProxyHint } from "@/components/ProxyHint";
 import type { Health, Queue } from "@/api/types";
 import { AgentAvatar, runnerLabel } from "@/components/AgentAvatar";
 import { ComputerIcon } from "@/components/ComputerIcon";
+import { failingChecks, machineChecks } from "@/lib/checks";
 import { ChecksList } from "@/components/settings/ComputerPage";
 import { SyncStatus } from "@/components/timeline/SyncStatus";
 import { Button } from "@/components/ui/button";
@@ -34,8 +35,7 @@ function ComputerChip({ machine, health, error, queue, refetch }: {
   refetch: () => void;
 }) {
   const unpaired = needsPairing(machine);
-  const checks = Object.values(health?.checks ?? {});
-  const failing = checks.filter((c) => !c.ok && !c.unknown).length;
+  const failing = failingChecks(health);
   const state = unpaired ? "Needs pairing" : error ? "Offline" : !health ? "" : failing ? `${failing} issue${failing > 1 ? "s" : ""}` : "";
   const dot = unpaired ? "bg-warning" : error ? "bg-muted-foreground/40" : !health ? "bg-muted-foreground/25" : failing ? "bg-warning" : "bg-success";
   const waiting = queue?.queued.length ?? 0;
@@ -60,7 +60,7 @@ function ComputerChip({ machine, health, error, queue, refetch }: {
         {unpaired && <Button size="sm" className="w-fit" onClick={() => useApp.getState().openAdd(machine.id)}>Pair again</Button>}
         {error && !unpaired && <p className="text-xs text-danger">mobd is not reachable. Check the address, network or VPN.</p>}
         {error && !unpaired && <ProxyHint origin={baseUrl(machine)} className="mt-1" />}
-        <ChecksList checks={health?.checks} />
+        <ChecksList checks={machineChecks(health)} />
       </PopoverContent>
     </Popover>
   );
